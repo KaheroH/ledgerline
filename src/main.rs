@@ -43,6 +43,14 @@ enum Cmd {
     },
     /// Fetch accounts and transactions, then apply rules and transfer detection.
     Sync,
+    /// Fetch history older than the oldest stored transaction, 45 days per request, until two
+    /// empty windows in a row, --since, or 20 requests in the last 24 hours (SimpleFIN Bridge
+    /// asks for at most 24 a day). Run it again later to continue.
+    Backfill {
+        /// Don't go further back than this date (YYYY-MM-DD).
+        #[arg(long)]
+        since: Option<chrono::NaiveDate>,
+    },
     /// Print where ledgerline keeps its database, access URL and logs.
     Paths,
 }
@@ -118,6 +126,28 @@ fn main() -> Result<()> {
                     }
                     Err(e) => {
                         error!(error = %format!("{e:#}"), "sync failed");
+                        Err(e)
+                    }
+                }
+            })
+        }
+        Some(Cmd::Backfill { since }) => {
+            let trace = std::env::var("LEDGERLINE_TRACE_ID").ok();
+            let since = since.map(|d| {
+                d.and_hms_opt(0, 0, 0)
+                    .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
+                    .map_or(0, |t| t.timestamp())
+            });
+            telemetry::action("backfill", trace, |trace_id| {
+                let db = db::Db::open(&paths.db)?;
+                let provider = load_provider(&paths)?;
+                match sync::backfill(&db, &provider, trace_id, since) {
+                    Ok((b, o)) => {
+                        println!("{}", b.summary(&o));
+                        Ok(())
+                    }
+                    Err(e) => {
+                        error!(error = %format!("{e:#}"), "backfill failed");
                         Err(e)
                     }
                 }

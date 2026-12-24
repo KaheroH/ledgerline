@@ -86,6 +86,12 @@ const MIGRATIONS: &[&str] = &[
     SELECT name FROM (SELECT 'Transfer:Savings' AS name UNION ALL SELECT 'Transfer:Credit card')
     WHERE EXISTS (SELECT 1 FROM categories);
     "#,
+    // 3: backfill runs share sync_runs; `requests` feeds the daily request budget.
+    r#"
+    ALTER TABLE sync_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'sync'
+        CHECK (kind IN ('sync', 'backfill'));
+    ALTER TABLE sync_runs ADD COLUMN requests INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 /// Seeded on first open so the category picker isn't empty. Names starting with "Income" count
@@ -197,6 +203,7 @@ pub struct Rule {
 
 #[derive(Debug, Clone)]
 pub struct SyncRun {
+    pub kind: String,
     pub trace_id: String,
     pub finished: i64,
     pub ok: bool,
@@ -398,6 +405,8 @@ impl Db {
     #[allow(clippy::too_many_arguments)]
     pub fn record_sync_run(
         &self,
+        kind: &str,
+        requests: usize,
         trace_id: &str,
         started: i64,
         finished: i64,
@@ -408,9 +417,9 @@ impl Db {
         message: &str,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO sync_runs (trace_id, started, finished, ok, accounts, new_txns, updated_txns, message)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![trace_id, started, finished, ok, accounts, new_txns, updated_txns, message],
+            "INSERT INTO sync_runs (trace_id, started, finished, ok, accounts, new_txns, updated_txns, message, kind, requests)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![trace_id, started, finished, ok, accounts, new_txns, updated_txns, message, kind, requests as i64],
         )?;
         Ok(())
     }
@@ -419,11 +428,12 @@ impl Db {
         Ok(self
             .conn
             .query_row(
-                "SELECT trace_id, finished, ok, accounts, new_txns, updated_txns, message
+                "SELECT trace_id, finished, ok, accounts, new_txns, updated_txns, message, kind
                  FROM sync_runs ORDER BY id DESC LIMIT 1",
                 [],
                 |r| {
                     Ok(SyncRun {
+                        kind: r.get(7)?,
                         trace_id: r.get(0)?,
                         finished: r.get(1)?,
                         ok: r.get::<_, i64>(2)? != 0,
@@ -437,15 +447,44 @@ impl Db {
             .optional()?)
     }
 
-    /// Start of the last successful sync, used to pick the next fetch window.
+    /// Start of the last successful sync, used to pick the next fetch window. Backfills don't
+    /// count: they never read the recent end.
     pub fn last_ok_sync_started(&self) -> Result<Option<i64>> {
         Ok(self
             .conn
-            .query_row("SELECT MAX(started) FROM sync_runs WHERE ok = 1", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT MAX(started) FROM sync_runs WHERE ok = 1 AND kind = 'sync'",
+                [],
+                |r| r.get(0),
+            )
             .optional()?
             .flatten())
+    }
+
+    /// Provider requests made by runs that started at or after `since`.
+    pub fn requests_since(&self, since: i64) -> Result<usize> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(requests), 0) FROM sync_runs WHERE started >= ?1",
+            [since],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
+    pub fn oldest_posted(&self) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT MIN(posted) FROM transactions", [], |r| r.get(0))?)
+    }
+
+    /// Each account's oldest stored transaction, by account name.
+    pub fn oldest_per_account(&self) -> Result<Vec<(String, i64)>> {
+        let mut st = self.conn.prepare(
+            "SELECT a.name, MIN(t.posted) FROM transactions t JOIN accounts a ON a.id = t.account_id
+             GROUP BY a.id ORDER BY a.org, a.name",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // ---- reads ----

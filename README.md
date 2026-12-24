@@ -22,7 +22,18 @@ The first sync reads the last 89 days, because the bridge caps a request at 90 a
 
 Transactions are keyed by account and the bank's transaction ID, so re-reading a window inserts nothing new. When the bank changes a known transaction's date, amount, description, payee or memo, those fields are refreshed. Categories and transfer flags are never touched by a sync. Pending transactions are skipped, because their IDs can change when they post.
 
-Every run is recorded in the `sync_runs` table with its trace ID, whether it succeeded or not.
+Every run is recorded in the `sync_runs` table with its kind, request count and trace ID, whether it succeeded or not.
+
+## Backfill
+
+`ledgerline backfill` (or `S` in the TUI) fetches history older than the oldest stored transaction, walking backwards 45 days per request. How far back history goes depends on the bank. It stops at the first of these:
+
+- 2 windows in a row with no transactions;
+- the date given with `--since YYYY-MM-DD`;
+- 20 requests in the last 24 hours, counting every sync and backfill. SimpleFIN Bridge asks for "24 requests or fewer per day" and disables access tokens that go well past it, so this leaves room for the daily timer;
+- an error from the bridge that mentions a quota, limit or rate.
+
+The summary line gives the reason it stopped and each account's oldest stored transaction. Running it again continues from there. A backfill never moves the start of the next sync.
 
 ## Classification
 
@@ -48,7 +59,7 @@ Rules are case-insensitive regexes over the description, payee and memo joined b
 
 Balance history is rebuilt backwards from each account's current balance through its transactions.
 
-Keys: `↑↓`/`j k`/`e n` move, `←→`/`h l i`/Tab change pane, `[ ]` change month, `s` sync, `c` categorise, `u` clear a category, `t` toggle transfer, `b` set a budget, `+ - d` reorder or delete rules, `?` help, `q` quit.
+Keys: `↑↓`/`j k`/`e n` move, `←→`/`h l i`/Tab change pane, `[ ]` change month, `s` sync, `S` backfill, `c` categorise, `u` clear a category, `t` toggle transfer, `b` set a budget, `+ - d` reorder or delete rules, `?` help, `q` quit.
 
 ## Logs
 

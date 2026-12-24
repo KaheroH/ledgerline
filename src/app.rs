@@ -96,7 +96,8 @@ pub struct App {
     pub message: Option<String>,
     pub status: telemetry::StatusSink,
     pub flow: flowmap::FlowView,
-    pub syncing: Option<Receiver<Result<sync::Outcome, String>>>,
+    /// A running sync or backfill; yields its summary line.
+    pub syncing: Option<Receiver<Result<String, String>>>,
     pub quit: bool,
     // cursors
     pub inbox_sel: usize,
@@ -276,7 +277,8 @@ impl App {
                 self.tab = Tab::ALL[(c as u8 - b'1') as usize];
                 debug!(tab = self.tab.title(), "switched tab");
             }
-            KeyCode::Char('s') => self.start_sync(),
+            KeyCode::Char('s') => self.start_sync(false),
+            KeyCode::Char('S') => self.start_sync(true),
             KeyCode::Char('[') => self.shift_month(false),
             KeyCode::Char(']') => self.shift_month(true),
             KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('e') => self.move_sel(-1),
@@ -371,9 +373,10 @@ impl App {
         }
     }
 
-    fn start_sync(&mut self) {
+    /// Sync (or backfill) on a worker thread with its own connection; the TUI stays responsive.
+    fn start_sync(&mut self, backfill: bool) {
         if self.syncing.is_some() {
-            self.message = Some("sync already running".into());
+            self.message = Some("a sync or backfill is already running".into());
             return;
         }
         let provider = match crate::load_provider(&self.paths) {
@@ -386,26 +389,30 @@ impl App {
         let db_path = self.paths.db.clone();
         let (tx, rx) = mpsc::channel();
         let trace_id = telemetry::new_trace_id();
-        info!(%trace_id, "starting sync from the TUI on a worker thread");
+        let name = if backfill { "backfill" } else { "sync" };
+        info!(%trace_id, kind = name, "starting from the TUI on a worker thread");
         std::thread::spawn(move || {
-            let result = telemetry::action("sync", Some(trace_id), |trace_id| {
+            let result = telemetry::action(name, Some(trace_id), |trace_id| {
                 let db = Db::open(&db_path)?;
-                sync::run(&db, &provider, trace_id)
+                if backfill {
+                    sync::backfill(&db, &provider, trace_id, None).map(|(b, o)| b.summary(&o))
+                } else {
+                    sync::run(&db, &provider, trace_id).map(|o| format!("synced: {}", o.summary()))
+                }
             });
-            let _ = tx.send(result.map_err(|e| format!("{e:#}")));
+            let _ = tx.send(result.map_err(|e| format!("{name} failed: {e:#}")));
         });
         self.syncing = Some(rx);
-        self.message = Some("syncing…".into());
+        self.message = Some(format!("{name}…"));
     }
 
-    /// Called every tick: pick up a finished sync.
+    /// Called every tick: pick up a finished sync or backfill.
     pub fn poll_sync(&mut self) {
         let Some(rx) = &self.syncing else { return };
         let Ok(result) = rx.try_recv() else { return };
         self.syncing = None;
         self.message = Some(match result {
-            Ok(o) => format!("synced: {}", o.summary()),
-            Err(e) => format!("sync failed: {e}"),
+            Ok(s) | Err(s) => s,
         });
         let r = self.reload();
         self.report("reload", r);

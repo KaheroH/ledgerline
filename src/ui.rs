@@ -172,7 +172,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                 ("●", p::error())
             };
             spans.push(Span::styled(format!("{mark} "), Style::default().fg(color)));
-            spans.push(Span::raw(format!("sync {} ", ago(s.finished))));
+            spans.push(Span::raw(format!("{} {} ", s.kind, ago(s.finished))));
             if s.ok {
                 spans.push(Span::styled(
                     format!(
@@ -198,7 +198,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         )),
     }
     if app.syncing.is_some() {
-        spans.push(Span::styled("syncing… ", Style::default().fg(p::info())));
+        spans.push(Span::styled("fetching… ", Style::default().fg(p::info())));
     }
     spans.push(Span::styled(
         format!(
@@ -895,6 +895,7 @@ fn draw_help(f: &mut Frame) {
         ("←→ h/l/i Tab", "move between panes (Spending)"),
         ("[ ]", "previous / next month (Spending, Budgets)"),
         ("s", "sync now"),
+        ("S", "backfill older history (daily request budget)"),
         ("c", "categorise selected transaction (then offers a rule)"),
         ("u", "clear category (rules may claim it again)"),
         ("t", "toggle transfer flag"),
