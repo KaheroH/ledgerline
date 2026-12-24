@@ -109,6 +109,10 @@ pub struct App {
     pub budget_sel: usize,
     pub nw_sel: usize,
     pub rule_sel: usize,
+    /// First visible row of each scrolled list, by pane, kept between frames so lists scroll
+    /// with `flowmap::scroll`'s margin. A RefCell so the picker can update it while the modal
+    /// is borrowed.
+    pub offsets: std::cell::RefCell<std::collections::HashMap<&'static str, usize>>,
 }
 
 /// Months shown in the cash-flow table and bar chart.
@@ -137,6 +141,7 @@ impl App {
             budget_sel: 0,
             nw_sel: 0,
             rule_sel: 0,
+            offsets: Default::default(),
         };
         app.reload()?;
         Ok(app)

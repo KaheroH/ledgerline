@@ -48,6 +48,43 @@ fn highlight() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// Rows of `area` a bordered table can show, given `header` header rows.
+fn table_rows(area: Rect, header: u16) -> usize {
+    area.height.saturating_sub(2 + header) as usize
+}
+
+/// A table state whose offset keeps `flowmap::scroll::SCROLL_PADDING` rows around the cursor.
+/// `key` names the pane, so each list remembers where it was scrolled to.
+fn scrolled(
+    offsets: &std::cell::RefCell<std::collections::HashMap<&'static str, usize>>,
+    key: &'static str,
+    sel: Option<usize>,
+    len: usize,
+    area: Rect,
+    header: u16,
+) -> TableState {
+    let first = scroll_first(offsets, key, sel, len, table_rows(area, header));
+    TableState::default().with_offset(first).with_selected(sel)
+}
+
+fn scroll_first(
+    offsets: &std::cell::RefCell<std::collections::HashMap<&'static str, usize>>,
+    key: &'static str,
+    sel: Option<usize>,
+    len: usize,
+    height: usize,
+) -> usize {
+    let mut map = offsets.borrow_mut();
+    let prev = map.get(key).copied().unwrap_or(0);
+    let first = match sel {
+        Some(s) => flowmap::scroll::offset(prev, s, len, height),
+        // Unfocused pane: stay put, but never past the end.
+        None => prev.min(len.saturating_sub(height)),
+    };
+    map.insert(key, first);
+    first
+}
+
 fn amount_span(cents: i64) -> Span<'static> {
     Span::styled(
         format_cents(cents),
@@ -112,7 +149,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ..
         }) => {
             let opts = app.picker_options(filter);
-            draw_picker(f, description, filter, *sel, &opts)
+            draw_picker(f, &app.offsets, description, filter, *sel, &opts)
         }
         Some(Modal::Input { kind, text, error }) => draw_input(f, kind, text, error.as_deref()),
         None => {}
@@ -349,7 +386,14 @@ fn draw_inbox(f: &mut Frame, app: &mut App, area: Rect) {
     let total: i64 = inbox.iter().map(|t| t.amount_cents).sum();
     let transfers = inbox.iter().filter(|t| t.is_transfer()).count();
     let (rows, widths) = txn_table(&inbox, false);
-    let mut st = TableState::default().with_selected(Some(app.inbox_sel));
+    let mut st = scrolled(
+        &app.offsets,
+        "inbox",
+        Some(app.inbox_sel),
+        inbox.len(),
+        list,
+        0,
+    );
     f.render_stateful_widget(
         Table::new(rows, widths)
             .block(block(
@@ -431,7 +475,14 @@ fn draw_spending(f: &mut Frame, app: &mut App, area: Rect) {
             ])
         })
         .collect();
-    let mut st = TableState::default().with_selected(Some(app.spend_cat_sel));
+    let mut st = scrolled(
+        &app.offsets,
+        "spend_cats",
+        Some(app.spend_cat_sel),
+        cats.len(),
+        cats_a,
+        0,
+    );
     f.render_stateful_widget(
         Table::new(
             rows,
@@ -461,8 +512,14 @@ fn draw_spending(f: &mut Frame, app: &mut App, area: Rect) {
         .get(app.spend_cat_sel)
         .map(|c| c.name.clone())
         .unwrap_or_default();
-    let mut st =
-        TableState::default().with_selected((app.spend_focus >= 1).then_some(app.spend_txn_sel));
+    let mut st = scrolled(
+        &app.offsets,
+        "spend_txns",
+        (app.spend_focus >= 1).then_some(app.spend_txn_sel),
+        txns.len(),
+        txns_a,
+        0,
+    );
     f.render_stateful_widget(
         Table::new(rows, widths)
             .block(block(
@@ -506,7 +563,14 @@ fn draw_cash_flow(f: &mut Frame, app: &mut App, area: Rect) {
     let (inc, sp): (i64, i64) = flow.iter().fold((0, 0), |a, (_, fl)| {
         (a.0 + fl.income_cents, a.1 + fl.spending_cents)
     });
-    let mut st = TableState::default().with_selected(Some(app.flow_sel));
+    let mut st = scrolled(
+        &app.offsets,
+        "cash_flow",
+        Some(app.flow_sel),
+        flow.len(),
+        table_a,
+        1,
+    );
     f.render_stateful_widget(
         Table::new(
             rows,
@@ -614,7 +678,14 @@ fn draw_budgets(f: &mut Frame, app: &mut App, area: Rect) {
         .fold((0, 0), |a, r| {
             (a.0 + r.limit_cents.unwrap_or(0), a.1 + r.spent_cents)
         });
-    let mut st = TableState::default().with_selected(Some(app.budget_sel));
+    let mut st = scrolled(
+        &app.offsets,
+        "budgets",
+        Some(app.budget_sel),
+        rows_data.len(),
+        table_a,
+        1,
+    );
     f.render_stateful_widget(
         Table::new(
             rows,
@@ -699,7 +770,14 @@ fn draw_net_worth(f: &mut Frame, app: &mut App, area: Rect) {
             ])
         })
         .collect();
-    let mut st = TableState::default().with_selected(Some(app.nw_sel));
+    let mut st = scrolled(
+        &app.offsets,
+        "accounts",
+        Some(app.nw_sel),
+        accts.len(),
+        list_a,
+        1,
+    );
     f.render_stateful_widget(
         Table::new(
             rows,
@@ -844,7 +922,14 @@ fn draw_rules(f: &mut Frame, app: &mut App, area: Rect) {
             ])
         })
         .collect();
-    let mut st = TableState::default().with_selected(Some(app.rule_sel));
+    let mut st = scrolled(
+        &app.offsets,
+        "rules",
+        Some(app.rule_sel),
+        app.data.rules.len(),
+        list_a,
+        1,
+    );
     f.render_stateful_widget(
         Table::new(
             rows,
@@ -924,6 +1009,7 @@ fn draw_help(f: &mut Frame) {
 
 fn draw_picker(
     f: &mut Frame,
+    offsets: &std::cell::RefCell<std::collections::HashMap<&'static str, usize>>,
     description: &str,
     filter: &str,
     sel: usize,
@@ -969,7 +1055,16 @@ fn draw_picker(
             ])),
         })
         .collect();
-    let mut st = ListState::default().with_selected(Some(sel));
+    let first = scroll_first(
+        offsets,
+        "picker",
+        Some(sel),
+        opts.len(),
+        list.height as usize,
+    );
+    let mut st = ListState::default()
+        .with_offset(first)
+        .with_selected(Some(sel));
     f.render_stateful_widget(List::new(items).highlight_style(highlight()), list, &mut st);
 }
 
