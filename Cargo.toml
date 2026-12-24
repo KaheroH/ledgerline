@@ -1,0 +1,28 @@
+[package]
+name = "ledgerline"
+version = "0.1.0"
+edition = "2024"
+description = "Personal finance TUI: SimpleFIN sync, rule-based categories, budgets and net worth over SQLite"
+license = "MIT"
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+color-eyre = "0.6"
+crossterm = "0.29"
+dirs = "6"
+flowmap = { git = "https://github.com/KaheroH/flowmap", branch = "root" }
+ratatui = "0.30"
+regex = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-error = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "registry"] }
+# ring instead of aws-lc-rs: no cmake/C toolchain in the Nix build. Provider installed in main.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+ureq = { version = "3", default-features = false, features = ["json", "gzip", "rustls-no-provider", "rustls-webpki-roots"] }
+uuid = { version = "1", features = ["v4"] }
