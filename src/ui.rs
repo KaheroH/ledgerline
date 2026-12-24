@@ -150,7 +150,10 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
         f.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled("[ ", Style::default().fg(p::muted())),
-                Span::styled(app.month.label(), Style::default().fg(p::fg_bright()).bold()),
+                Span::styled(
+                    app.month.label(),
+                    Style::default().fg(p::fg_bright()).bold(),
+                ),
                 Span::styled(" ]", Style::default().fg(p::muted())),
             ]))
             .right_aligned(),
@@ -242,7 +245,14 @@ fn txn_table<'a>(txns: &[&'a Txn], show_category: bool) -> (Vec<Row<'a>>, Vec<Co
             let mut cells = vec![
                 Line::from(date(t.posted)).fg(p::subtle()),
                 Line::from(amount_span(t.amount_cents)).right_aligned(),
-                Line::from(t.description.clone()),
+                if t.is_transfer() {
+                    Line::from(vec![
+                        Span::styled("⇄ ", Style::default().fg(p::info())),
+                        Span::raw(t.description.clone()),
+                    ])
+                } else {
+                    Line::from(t.description.clone())
+                },
             ];
             if show_category {
                 cells.push(Line::from(t.category.clone().unwrap_or_default()).fg(p::subtle()));
@@ -278,10 +288,14 @@ fn txn_detail(app: &App, t: &Txn) -> Vec<Line<'static>> {
         ]),
         Line::from(vec![
             label("transfer"),
-            Span::raw(if t.transfer {
-                format!("yes ({})", t.transfer_source.clone().unwrap_or_default())
-            } else {
-                "no".into()
+            Span::raw(match (t.transfer, t.transfer_by_category()) {
+                (true, true) => format!(
+                    "yes ({}, category)",
+                    t.transfer_source.clone().unwrap_or_default()
+                ),
+                (true, false) => format!("yes ({})", t.transfer_source.clone().unwrap_or_default()),
+                (false, true) => "yes (category)".into(),
+                (false, false) => "no".into(),
             }),
         ]),
         Line::from(""),
@@ -333,14 +347,16 @@ fn draw_inbox(f: &mut Frame, app: &mut App, area: Rect) {
         Layout::horizontal([Constraint::Percentage(62), Constraint::Percentage(38)]).areas(area);
     let inbox = app.inbox();
     let total: i64 = inbox.iter().map(|t| t.amount_cents).sum();
+    let transfers = inbox.iter().filter(|t| t.is_transfer()).count();
     let (rows, widths) = txn_table(&inbox, false);
     let mut st = TableState::default().with_selected(Some(app.inbox_sel));
     f.render_stateful_widget(
         Table::new(rows, widths)
             .block(block(
                 format!(
-                    "Uncategorised · {} · net {}",
+                    "Uncategorised · {} · ⇄ {} · net {}",
                     inbox.len(),
+                    transfers,
                     format_cents(total)
                 ),
                 true,
@@ -369,10 +385,35 @@ fn draw_spending(f: &mut Frame, app: &mut App, area: Rect) {
     ])
     .areas(area);
     let cats = app.spend_categories();
-    let total: i64 = cats.iter().map(|c| c.spent_cents).sum();
+    let total: i64 = cats
+        .iter()
+        .filter(|c| !c.transfer)
+        .map(|c| c.spent_cents)
+        .sum();
+    let transfer_net: i64 = cats
+        .iter()
+        .filter(|c| c.transfer)
+        .map(|c| c.spent_cents)
+        .sum();
     let rows: Vec<Row> = cats
         .iter()
         .map(|c| {
+            if c.transfer {
+                // Transfers section: net out of the synced accounts, no share of spending.
+                return Row::new(vec![
+                    Line::from(vec![
+                        Span::styled("⇄ ", Style::default().fg(p::info())),
+                        Span::raw(c.name.clone()),
+                    ]),
+                    Line::from(format_cents(c.spent_cents))
+                        .right_aligned()
+                        .fg(p::info()),
+                    Line::from(""),
+                    Line::from(c.count.to_string())
+                        .right_aligned()
+                        .fg(p::muted()),
+                ]);
+            }
             let pct = if total > 0 {
                 c.spent_cents * 100 / total
             } else {
@@ -381,8 +422,12 @@ fn draw_spending(f: &mut Frame, app: &mut App, area: Rect) {
             Row::new(vec![
                 Line::from(c.name.clone()),
                 Line::from(format_cents(c.spent_cents)).right_aligned(),
-                Line::from(format!("{pct}%")).right_aligned().fg(p::subtle()),
-                Line::from(c.count.to_string()).right_aligned().fg(p::muted()),
+                Line::from(format!("{pct}%"))
+                    .right_aligned()
+                    .fg(p::subtle()),
+                Line::from(c.count.to_string())
+                    .right_aligned()
+                    .fg(p::muted()),
             ])
         })
         .collect();
@@ -398,7 +443,12 @@ fn draw_spending(f: &mut Frame, app: &mut App, area: Rect) {
             ],
         )
         .block(block(
-            format!("{} · spent {}", app.month.label(), format_cents(total)),
+            format!(
+                "{} · spent {} · ⇄ net out {}",
+                app.month.label(),
+                format_cents(total),
+                format_cents(transfer_net)
+            ),
             app.spend_focus == 0,
         ))
         .row_highlight_style(highlight()),
@@ -805,7 +855,9 @@ fn draw_rules(f: &mut Frame, app: &mut App, area: Rect) {
                 Constraint::Length(5),
             ],
         )
-        .header(Row::new(["#", "pattern", "category", "wins"]).style(Style::default().fg(p::muted())))
+        .header(
+            Row::new(["#", "pattern", "category", "wins"]).style(Style::default().fg(p::muted())),
+        )
         .block(block(
             format!(
                 "Rules · {} · first match wins · +/- move · d delete",
@@ -845,7 +897,7 @@ fn draw_help(f: &mut Frame) {
         ("s", "sync now"),
         ("c", "categorise selected transaction (then offers a rule)"),
         ("u", "clear category (rules may claim it again)"),
-        ("t", "toggle transfer"),
+        ("t", "toggle transfer flag"),
         ("b", "set or clear a budget (Budgets)"),
         ("+ - d", "move up / down, delete rule (Rules)"),
         ("q / Ctrl+C", "quit"),

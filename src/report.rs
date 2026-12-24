@@ -1,15 +1,16 @@
 //! Pure computations behind the views: month buckets, category totals, cash flow, budgets and
 //! balance history. Everything takes the loaded rows and returns numbers; no SQL, no UI.
 //!
-//! Classification: transfers count nowhere. A transaction in an "Income…" category is income;
-//! in any other category it's spending, net (a refund lowers that category's total).
+//! Classification: transfers count nowhere. A transaction is a transfer when it's flagged as one
+//! or sits in a "Transfer…" category. A transaction in an "Income…" category is income; in any
+//! other category it's spending, net (a refund lowers that category's total).
 //! Uncategorised money out is spending and uncategorised money in is income.
 
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 
-use crate::db::{Account, Txn, is_income};
+use crate::db::{Account, Txn, is_income, is_transfer_category};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Month {
@@ -86,7 +87,7 @@ pub enum Class {
 }
 
 pub fn classify(t: &Txn) -> Class {
-    if t.transfer {
+    if t.is_transfer() {
         return Class::Transfer;
     }
     match &t.category {
@@ -106,6 +107,8 @@ pub struct CategoryTotal {
     /// Positive means money spent.
     pub spent_cents: i64,
     pub count: usize,
+    /// A row of the transfers section: excluded from spending totals.
+    pub transfer: bool,
 }
 
 /// Spending per category for one month, biggest first.
@@ -123,6 +126,7 @@ pub fn spending_by_category(txns: &[Txn], month: Month) -> Vec<CategoryTotal> {
                 .unwrap_or_else(|| UNCATEGORISED.to_string()),
             spent_cents: 0,
             count: 0,
+            transfer: false,
         });
         e.spent_cents -= t.amount_cents;
         e.count += 1;
@@ -132,13 +136,33 @@ pub fn spending_by_category(txns: &[Txn], month: Month) -> Vec<CategoryTotal> {
     v
 }
 
-/// Spending transactions of one month in one category (None = uncategorised), newest first.
-pub fn spending_in(txns: &[Txn], month: Month, category_id: Option<i64>) -> Vec<&Txn> {
+/// Categorised transfers of one month per category, by name. `spent_cents` is the net amount
+/// that left the synced accounts: 0 when both sides of a transfer are synced and categorised.
+/// Uncategorised transfers are left to the inbox.
+pub fn transfers_by_category(txns: &[Txn], month: Month) -> Vec<CategoryTotal> {
+    let mut map: BTreeMap<String, CategoryTotal> = BTreeMap::new();
+    for t in txns.iter().filter(|t| {
+        Month::of(t.posted) == month && classify(t) == Class::Transfer && t.category_id.is_some()
+    }) {
+        let name = t.category.clone().unwrap_or_default();
+        let e = map.entry(name.clone()).or_insert_with(|| CategoryTotal {
+            category_id: t.category_id,
+            name,
+            spent_cents: 0,
+            count: 0,
+            transfer: true,
+        });
+        e.spent_cents -= t.amount_cents;
+        e.count += 1;
+    }
+    map.into_values().collect()
+}
+
+/// Transactions of one month in one category (None = uncategorised) and class, newest first.
+pub fn txns_in(txns: &[Txn], month: Month, category_id: Option<i64>, class: Class) -> Vec<&Txn> {
     txns.iter()
         .filter(|t| {
-            Month::of(t.posted) == month
-                && classify(t) == Class::Spending
-                && t.category_id == category_id
+            Month::of(t.posted) == month && classify(t) == class && t.category_id == category_id
         })
         .collect()
 }
@@ -177,7 +201,7 @@ pub fn category_by_month(txns: &[Txn], category_id: i64, months: &[Month]) -> Ve
     let mut map: BTreeMap<Month, i64> = months.iter().map(|m| (*m, 0)).collect();
     for t in txns
         .iter()
-        .filter(|t| t.category_id == Some(category_id) && !t.transfer)
+        .filter(|t| t.category_id == Some(category_id) && !t.is_transfer())
     {
         if let Some(v) = map.get_mut(&Month::of(t.posted)) {
             *v -= t.amount_cents;
@@ -208,7 +232,7 @@ pub fn budget_rows(
         .collect();
     let mut rows: Vec<BudgetRow> = categories
         .iter()
-        .filter(|c| !is_income(&c.name))
+        .filter(|c| !is_income(&c.name) && !is_transfer_category(&c.name))
         .filter(|c| limits.contains_key(&c.id) || spent.contains_key(&Some(c.id)))
         .map(|c| BudgetRow {
             category_id: c.id,
@@ -332,6 +356,63 @@ mod tests {
             t.iter().map(|m| m.label()).collect::<Vec<_>>(),
             ["2025-11", "2025-12", "2026-01"]
         );
+    }
+
+    #[test]
+    fn transfer_categories_are_transfers() {
+        let sav = Some((7, "Transfer:Savings"));
+        let card = Some((8, "Transfer:Credit card"));
+        let dining = Some((9, "Expenses:Dining"));
+        let txns = vec![
+            // Both sides synced and categorised: nets to 0.
+            txn(1, 1, ts(2026, 12, 3), -20_000, sav, false),
+            txn(2, 2, ts(2026, 12, 3), 20_000, sav, false),
+            // One-sided card payment, made a transfer by its category alone.
+            txn(3, 1, ts(2026, 12, 9), -45_000, card, false),
+            // Flagged pair side given a non-transfer category: the flag still wins.
+            txn(4, 1, ts(2026, 12, 10), -3_000, dining, true),
+            // Uncategorised transfer: inbox only, not in the transfers section.
+            txn(5, 1, ts(2026, 12, 11), -7_000, None, true),
+            txn(6, 1, ts(2026, 12, 12), -1_500, dining, false),
+        ];
+        let dec = Month {
+            year: 2026,
+            month: 12,
+        };
+        assert_eq!(classify(&txns[2]), Class::Transfer);
+        assert_eq!(classify(&txns[3]), Class::Transfer);
+        let spend = spending_by_category(&txns, dec);
+        assert_eq!(spend.len(), 1);
+        assert_eq!((spend[0].spent_cents, spend[0].count), (1_500, 1));
+        let tr = transfers_by_category(&txns, dec);
+        let got: Vec<_> = tr
+            .iter()
+            .map(|c| (c.name.as_str(), c.spent_cents, c.count, c.transfer))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Expenses:Dining", 3_000, 1, true),
+                ("Transfer:Credit card", 45_000, 1, true),
+                ("Transfer:Savings", 0, 2, true),
+            ]
+        );
+        assert_eq!(txns_in(&txns, dec, Some(9), Class::Transfer).len(), 1);
+        assert_eq!(txns_in(&txns, dec, Some(9), Class::Spending).len(), 1);
+        let flow = cash_flow(&txns, &[dec]);
+        assert_eq!((flow[0].1.spending_cents, flow[0].1.transfers), (1_500, 5));
+        let cats = vec![
+            crate::db::Category {
+                id: 7,
+                name: "Transfer:Savings".into(),
+            },
+            crate::db::Category {
+                id: 9,
+                name: "Expenses:Dining".into(),
+            },
+        ];
+        let rows = budget_rows(&txns, &cats, &[(7, 100)], dec);
+        assert_eq!(rows.iter().map(|r| r.category_id).collect::<Vec<_>>(), [9]);
     }
 
     #[test]

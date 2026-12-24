@@ -26,7 +26,9 @@ Every run is recorded in the `sync_runs` table with its trace ID, whether it suc
 
 ## Classification
 
-- A transfer is an amount leaving one account and the same amount arriving in another within 4 days. Transfers count as neither spending nor income. `t` toggles the flag by hand, and auto-detection leaves anything you've set by hand alone.
+- A transaction is a transfer when it's flagged as one or sits in a category whose name starts with `Transfer` (`Transfer:Savings` and `Transfer:Credit card` come seeded). Transfers count as neither spending nor income.
+- The flag is set automatically when an amount leaves one account and the same amount arrives in another within 4 days. `t` toggles it by hand, and auto-detection leaves anything you've set by hand alone. The flag wins over a non-transfer category, so a flagged transaction put in `Expenses:Dining` is still a transfer until `t` unmarks it.
+- A `Transfer` category needs no flag, which covers one-sided transfers such as a payment to a credit card you don't sync. A rule into a `Transfer` category marks every match as a transfer.
 - A transaction in a category whose name starts with `Income` is income. In any other category it's spending, net of refunds.
 - Uncategorised money out is spending, and uncategorised money in is income.
 
@@ -36,8 +38,8 @@ Rules are case-insensitive regexes over the description, payee and memo joined b
 
 | Key | Tab | Panes |
 |---|---|---|
-| 1 | Inbox | uncategorised list › selected transaction, with others sharing its description |
-| 2 | Spending | month's categories › their transactions › selected transaction |
+| 1 | Inbox | uncategorised list, transfers marked ⇄ › selected transaction, with others sharing its description |
+| 2 | Spending | month's categories, then its categorised transfers (⇄, net out of your synced accounts, not in the total) › their transactions › selected transaction |
 | 3 | Cash flow | 12 months as a table \| the same months as bars |
 | 4 | Budgets | categories vs monthly limit \| selected category over 12 months |
 | 5 | Net worth | accounts › total history above the selected account's history, on a shared date axis |

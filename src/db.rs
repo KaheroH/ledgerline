@@ -79,10 +79,17 @@ const MIGRATIONS: &[&str] = &[
         message      TEXT NOT NULL
     );
     "#,
+    // 2: transfer categories for databases seeded before they existed. A fresh database has no
+    // categories yet at this point and gets them from DEFAULT_CATEGORIES instead.
+    r#"
+    INSERT OR IGNORE INTO categories (name)
+    SELECT name FROM (SELECT 'Transfer:Savings' AS name UNION ALL SELECT 'Transfer:Credit card')
+    WHERE EXISTS (SELECT 1 FROM categories);
+    "#,
 ];
 
 /// Seeded on first open so the category picker isn't empty. Names starting with "Income" count
-/// as income everywhere; everything else is spending.
+/// as income, names starting with "Transfer" as transfers, and everything else as spending.
 const DEFAULT_CATEGORIES: &[&str] = &[
     "Income:Salary",
     "Income:Other",
@@ -97,10 +104,16 @@ const DEFAULT_CATEGORIES: &[&str] = &[
     "Expenses:Subscriptions",
     "Expenses:Fees",
     "Expenses:Other",
+    "Transfer:Savings",
+    "Transfer:Credit card",
 ];
 
 pub fn is_income(category: &str) -> bool {
     category.starts_with("Income")
+}
+
+pub fn is_transfer_category(category: &str) -> bool {
+    category.starts_with("Transfer")
 }
 
 pub struct Db {
@@ -143,6 +156,15 @@ impl Txn {
             s.push_str(extra);
         }
         s
+    }
+
+    /// A transfer either by its flag (auto-detected pair or `t`) or by its category.
+    pub fn is_transfer(&self) -> bool {
+        self.transfer || self.transfer_by_category()
+    }
+
+    pub fn transfer_by_category(&self) -> bool {
+        self.category.as_deref().is_some_and(is_transfer_category)
     }
 }
 
@@ -594,6 +616,46 @@ impl Db {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn transfer_categories_reach_fresh_and_existing_databases() {
+        let names = |db: &Db| {
+            db.categories()
+                .unwrap()
+                .into_iter()
+                .map(|c| c.name)
+                .collect::<Vec<_>>()
+        };
+        let fresh = Db::open_in_memory().unwrap();
+        let n = names(&fresh);
+        assert_eq!(
+            n.len(),
+            DEFAULT_CATEGORIES.len(),
+            "fresh db gets every default once"
+        );
+        assert!(n.contains(&"Transfer:Savings".to_string()));
+
+        // A database seeded under migration 1, with one custom category.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute(
+            "INSERT INTO categories (name) VALUES ('Expenses:Fishing')",
+            [],
+        )
+        .unwrap();
+        let old = Db { conn };
+        old.migrate().unwrap();
+        old.seed_categories().unwrap();
+        assert_eq!(
+            names(&old),
+            [
+                "Expenses:Fishing",
+                "Transfer:Credit card",
+                "Transfer:Savings"
+            ]
+        );
+    }
 
     pub fn nt<'a>(
         remote_id: &'a str,

@@ -167,18 +167,28 @@ impl App {
         self.data
             .txns
             .iter()
-            .filter(|t| t.category_id.is_none() && !t.transfer)
+            .filter(|t| t.category_id.is_none())
             .collect()
     }
 
+    /// The month's spending categories, then its categorised transfers (`transfer: true`).
     pub fn spend_categories(&self) -> Vec<report::CategoryTotal> {
-        report::spending_by_category(&self.data.txns, self.month)
+        let mut v = report::spending_by_category(&self.data.txns, self.month);
+        v.extend(report::transfers_by_category(&self.data.txns, self.month));
+        v
     }
 
     pub fn spend_txns(&self) -> Vec<&Txn> {
         let cats = self.spend_categories();
         match cats.get(self.spend_cat_sel) {
-            Some(c) => report::spending_in(&self.data.txns, self.month, c.category_id),
+            Some(c) => {
+                let class = if c.transfer {
+                    report::Class::Transfer
+                } else {
+                    report::Class::Spending
+                };
+                report::txns_in(&self.data.txns, self.month, c.category_id, class)
+            }
             None => vec![],
         }
     }
@@ -453,6 +463,13 @@ impl App {
         });
         if let Some((category_id, category)) = self.report("categorise", r) {
             let _ = self.reload();
+            let flagged = self.data.txns.iter().any(|t| t.id == txn_id && t.transfer);
+            if flagged && !crate::db::is_transfer_category(&category) {
+                debug!(txn_id, %category, "transaction keeps its transfer flag, which wins over a non-transfer category");
+                self.message = Some(format!(
+                    "{category} set; still a transfer by its flag (t unmarks it)"
+                ));
+            }
             // Offer a rule for this payee; Esc declines.
             self.modal = Some(Modal::Input {
                 kind: InputKind::RulePattern {
@@ -480,7 +497,20 @@ impl App {
     }
 
     fn toggle_transfer(&mut self) {
-        let Some((id, now)) = self.selected_txn().map(|t| (t.id, t.transfer)) else {
+        let Some((id, now, by_cat)) = self.selected_txn().map(|t| {
+            (
+                t.id,
+                t.transfer,
+                t.transfer_by_category().then(|| t.category.clone()),
+            )
+        }) else {
+            return;
+        };
+        if let Some(Some(category)) = by_cat {
+            debug!(txn_id = id, %category, "not toggling the flag because the category makes it a transfer");
+            self.message = Some(format!(
+                "transfer by its category {category} (u clears the category)"
+            ));
             return;
         };
         let r = telemetry::action("toggle_transfer", None, |_| {
