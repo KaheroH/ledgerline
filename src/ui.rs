@@ -10,7 +10,7 @@
 //! - Flow: ledgerline's own telemetry (flowmap).
 
 use chrono::{Local, NaiveDate};
-use flowmap::palette as p;
+use palette::tui as p;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -34,24 +34,24 @@ fn block(title: impl Into<String>, focused: bool) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused { p::ACCENT } else { p::MUTED }))
+        .border_style(Style::default().fg(if focused { p::accent() } else { p::muted() }))
         .title(Span::styled(
             format!(" {} ", title.into()),
-            Style::default().fg(if focused { p::FG_BRIGHT } else { p::SUBTLE }),
+            Style::default().fg(if focused { p::fg_bright() } else { p::subtle() }),
         ))
 }
 
 fn highlight() -> Style {
     Style::default()
-        .bg(p::SELECTION)
-        .fg(p::FG_BRIGHT)
+        .bg(p::selection())
+        .fg(p::fg_bright())
         .add_modifier(Modifier::BOLD)
 }
 
 fn amount_span(cents: i64) -> Span<'static> {
     Span::styled(
         format_cents(cents),
-        Style::default().fg(if cents < 0 { p::ERROR } else { p::OK }),
+        Style::default().fg(if cents < 0 { p::error() } else { p::ok() }),
     )
 }
 
@@ -83,7 +83,7 @@ fn short(cents: i64) -> String {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     f.render_widget(
-        Block::default().style(Style::default().bg(p::BG).fg(p::FG)),
+        Block::default().style(Style::default().bg(p::bg()).fg(p::fg())),
         f.area(),
     );
     let [top, body, bottom] = Layout::vertical([
@@ -137,21 +137,21 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(
         Tabs::new(titles)
             .select(sel)
-            .style(Style::default().fg(p::SUBTLE))
+            .style(Style::default().fg(p::subtle()))
             .highlight_style(
                 Style::default()
-                    .fg(p::HIGHLIGHT)
+                    .fg(p::highlight())
                     .add_modifier(Modifier::BOLD),
             )
-            .divider(Span::styled("│", Style::default().fg(p::MUTED))),
+            .divider(Span::styled("│", Style::default().fg(p::muted()))),
         tabs,
     );
     if matches!(app.tab, Tab::Spending | Tab::Budgets) {
         f.render_widget(
             Paragraph::new(Line::from(vec![
-                Span::styled("[ ", Style::default().fg(p::MUTED)),
-                Span::styled(app.month.label(), Style::default().fg(p::FG_BRIGHT).bold()),
-                Span::styled(" ]", Style::default().fg(p::MUTED)),
+                Span::styled("[ ", Style::default().fg(p::muted())),
+                Span::styled(app.month.label(), Style::default().fg(p::fg_bright()).bold()),
+                Span::styled(" ]", Style::default().fg(p::muted())),
             ]))
             .right_aligned(),
             month,
@@ -164,9 +164,9 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     match &app.data.last_sync {
         Some(s) => {
             let (mark, color) = if s.ok {
-                ("●", p::OK)
+                ("●", p::ok())
             } else {
-                ("●", p::ERROR)
+                ("●", p::error())
             };
             spans.push(Span::styled(format!("{mark} "), Style::default().fg(color)));
             spans.push(Span::raw(format!("sync {} ", ago(s.finished))));
@@ -176,26 +176,26 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                         "+{} ~{} in {} accounts ",
                         s.new_txns, s.updated_txns, s.accounts
                     ),
-                    Style::default().fg(p::SUBTLE),
+                    Style::default().fg(p::subtle()),
                 ));
             } else {
                 spans.push(Span::styled(
                     format!("failed: {} ", s.message),
-                    Style::default().fg(p::ERROR),
+                    Style::default().fg(p::error()),
                 ));
             }
             spans.push(Span::styled(
                 format!("trace {} ", &s.trace_id[..s.trace_id.len().min(8)]),
-                Style::default().fg(p::MUTED),
+                Style::default().fg(p::muted()),
             ));
         }
         None => spans.push(Span::styled(
             "never synced (s to sync) ",
-            Style::default().fg(p::WARN),
+            Style::default().fg(p::warn()),
         )),
     }
     if app.syncing.is_some() {
-        spans.push(Span::styled("syncing… ", Style::default().fg(p::INFO)));
+        spans.push(Span::styled("syncing… ", Style::default().fg(p::info())));
     }
     spans.push(Span::styled(
         format!(
@@ -203,18 +203,18 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             app.data.accounts.len(),
             app.data.txns.len()
         ),
-        Style::default().fg(p::SUBTLE),
+        Style::default().fg(p::subtle()),
     ));
     if let Some(m) = &app.message {
         spans.push(Span::styled(
             format!("│ {m} "),
-            Style::default().fg(p::FG_BRIGHT),
+            Style::default().fg(p::fg_bright()),
         ));
     } else if let Some(s) = app.status.get() {
         let color = if s.level == tracing::Level::ERROR {
-            p::ERROR
+            p::error()
         } else {
-            p::WARN
+            p::warn()
         };
         spans.push(Span::styled(
             format!("│ {} {} {}", s.at.format("%H:%M"), s.level, s.text),
@@ -224,12 +224,12 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let [left, right] =
         Layout::horizontal([Constraint::Min(10), Constraint::Length(8)]).areas(area);
     f.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::default().bg(p::SURFACE)),
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(p::surface())),
         left,
     );
     f.render_widget(
         Paragraph::new("? help")
-            .style(Style::default().bg(p::SURFACE).fg(p::MUTED))
+            .style(Style::default().bg(p::surface()).fg(p::muted()))
             .right_aligned(),
         right,
     );
@@ -240,12 +240,12 @@ fn txn_table<'a>(txns: &[&'a Txn], show_category: bool) -> (Vec<Row<'a>>, Vec<Co
         .iter()
         .map(|t| {
             let mut cells = vec![
-                Line::from(date(t.posted)).fg(p::SUBTLE),
+                Line::from(date(t.posted)).fg(p::subtle()),
                 Line::from(amount_span(t.amount_cents)).right_aligned(),
                 Line::from(t.description.clone()),
             ];
             if show_category {
-                cells.push(Line::from(t.category.clone().unwrap_or_default()).fg(p::SUBTLE));
+                cells.push(Line::from(t.category.clone().unwrap_or_default()).fg(p::subtle()));
             }
             Row::new(cells)
         })
@@ -263,7 +263,7 @@ fn txn_table<'a>(txns: &[&'a Txn], show_category: bool) -> (Vec<Row<'a>>, Vec<Co
 
 /// Facts about one transaction: its own fields, then its siblings with the same description.
 fn txn_detail(app: &App, t: &Txn) -> Vec<Line<'static>> {
-    let label = |s: &str| Span::styled(format!("{s:<11}"), Style::default().fg(p::MUTED));
+    let label = |s: &str| Span::styled(format!("{s:<11}"), Style::default().fg(p::muted()));
     let mut lines = vec![
         Line::from(vec![label("date"), Span::raw(date(t.posted))]),
         Line::from(vec![label("account"), Span::raw(t.account.clone())]),
@@ -287,7 +287,7 @@ fn txn_detail(app: &App, t: &Txn) -> Vec<Line<'static>> {
         Line::from(""),
         Line::from(Span::styled(
             t.description.clone(),
-            Style::default().fg(p::FG_BRIGHT),
+            Style::default().fg(p::fg_bright()),
         )),
     ];
     if let Some(payee) = &t.payee {
@@ -322,7 +322,7 @@ fn txn_detail(app: &App, t: &Txn) -> Vec<Line<'static>> {
     for (c, n) in cats.iter().take(4) {
         lines.push(Line::from(vec![
             label(""),
-            Span::styled(format!("{n}× {c}"), Style::default().fg(p::SUBTLE)),
+            Span::styled(format!("{n}× {c}"), Style::default().fg(p::subtle())),
         ]));
     }
     lines
@@ -351,7 +351,7 @@ fn draw_inbox(f: &mut Frame, app: &mut App, area: Rect) {
     );
     let lines = match inbox.get(app.inbox_sel) {
         Some(t) => txn_detail(app, t),
-        None => vec![Line::from("Nothing to categorise.").fg(p::MUTED)],
+        None => vec![Line::from("Nothing to categorise.").fg(p::muted())],
     };
     f.render_widget(
         Paragraph::new(lines)
@@ -381,8 +381,8 @@ fn draw_spending(f: &mut Frame, app: &mut App, area: Rect) {
             Row::new(vec![
                 Line::from(c.name.clone()),
                 Line::from(format_cents(c.spent_cents)).right_aligned(),
-                Line::from(format!("{pct}%")).right_aligned().fg(p::SUBTLE),
-                Line::from(c.count.to_string()).right_aligned().fg(p::MUTED),
+                Line::from(format!("{pct}%")).right_aligned().fg(p::subtle()),
+                Line::from(c.count.to_string()).right_aligned().fg(p::muted()),
             ])
         })
         .collect();
@@ -449,7 +449,7 @@ fn draw_cash_flow(f: &mut Frame, app: &mut App, area: Rect) {
                 Line::from(amount_span(fl.net())).right_aligned(),
                 Line::from(fl.transfers.to_string())
                     .right_aligned()
-                    .fg(p::MUTED),
+                    .fg(p::muted()),
             ])
         })
         .collect();
@@ -470,7 +470,7 @@ fn draw_cash_flow(f: &mut Frame, app: &mut App, area: Rect) {
         )
         .header(
             Row::new(["month", "income", "spending", "net", "transfers"])
-                .style(Style::default().fg(p::MUTED)),
+                .style(Style::default().fg(p::muted())),
         )
         .block(block(
             format!(
@@ -494,9 +494,9 @@ fn draw_cash_flow(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|(i, (m, fl))| {
             let sel = i == app.flow_sel;
             let label_style = if sel {
-                Style::default().fg(p::HIGHLIGHT).bold()
+                Style::default().fg(p::highlight()).bold()
             } else {
-                Style::default().fg(p::MUTED)
+                Style::default().fg(p::muted())
             };
             BarGroup::default()
                 .label(Line::styled(format!("{:02}", m.month), label_style))
@@ -504,11 +504,11 @@ fn draw_cash_flow(f: &mut Frame, app: &mut App, area: Rect) {
                     Bar::default()
                         .value(fl.income_cents.max(0) as u64)
                         .text_value(short(fl.income_cents))
-                        .style(Style::default().fg(p::OK)),
+                        .style(Style::default().fg(p::ok())),
                     Bar::default()
                         .value(fl.spending_cents.max(0) as u64)
                         .text_value(short(fl.spending_cents))
-                        .style(Style::default().fg(p::ERROR)),
+                        .style(Style::default().fg(p::error())),
                 ])
         })
         .collect();
@@ -542,19 +542,19 @@ fn draw_budgets(f: &mut Frame, app: &mut App, area: Rect) {
                 ),
                 None => (
                     "—".into(),
-                    Line::from("—").right_aligned().fg(p::MUTED),
+                    Line::from("—").right_aligned().fg(p::muted()),
                     "".into(),
                 ),
             };
             let over = r.limit_cents.is_some_and(|l| r.spent_cents > l);
             Row::new(vec![
                 Line::from(r.name.clone()),
-                Line::from(limit).right_aligned().fg(p::SUBTLE),
+                Line::from(limit).right_aligned().fg(p::subtle()),
                 Line::from(format_cents(r.spent_cents)).right_aligned(),
                 left,
                 Line::from(pct)
                     .right_aligned()
-                    .fg(if over { p::ERROR } else { p::SUBTLE }),
+                    .fg(if over { p::error() } else { p::subtle() }),
             ])
         })
         .collect();
@@ -578,7 +578,7 @@ fn draw_budgets(f: &mut Frame, app: &mut App, area: Rect) {
         )
         .header(
             Row::new(["category", "limit", "spent", "left", "used"])
-                .style(Style::default().fg(p::MUTED)),
+                .style(Style::default().fg(p::muted())),
         )
         .block(block(
             format!(
@@ -609,7 +609,7 @@ fn draw_budgets(f: &mut Frame, app: &mut App, area: Rect) {
                 .value((*c).max(0) as u64)
                 .text_value(short(*c))
                 .label(Line::from(format!("{:02}", m.month)))
-                .style(Style::default().fg(if over { p::ERROR } else { p::INFO }))
+                .style(Style::default().fg(if over { p::error() } else { p::info() }))
         })
         .collect();
     let limit = sel
@@ -635,7 +635,7 @@ fn draw_net_worth(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|a| {
             Row::new(vec![
-                Line::from(a.org.clone()).fg(p::SUBTLE),
+                Line::from(a.org.clone()).fg(p::subtle()),
                 Line::from(a.name.clone()),
                 Line::from(amount_span(a.balance_cents)).right_aligned(),
                 // Totals add every currency as-is; flag the ones that aren't USD.
@@ -644,8 +644,8 @@ fn draw_net_worth(f: &mut Frame, app: &mut App, area: Rect) {
                 } else {
                     a.currency.clone()
                 })
-                .fg(p::WARN),
-                Line::from(ago(a.balance_at)).right_aligned().fg(p::MUTED),
+                .fg(p::warn()),
+                Line::from(ago(a.balance_at)).right_aligned().fg(p::muted()),
             ])
         })
         .collect();
@@ -663,7 +663,7 @@ fn draw_net_worth(f: &mut Frame, app: &mut App, area: Rect) {
         )
         .header(
             Row::new(["bank", "account", "balance", "", "as of"])
-                .style(Style::default().fg(p::MUTED)),
+                .style(Style::default().fg(p::muted())),
         )
         .block(block(
             format!("Accounts · net worth {}", format_cents(total)),
@@ -681,13 +681,13 @@ fn draw_net_worth(f: &mut Frame, app: &mut App, area: Rect) {
     let Some(first) = total_hist.first().map(|(d, _)| *d) else {
         f.render_widget(
             Paragraph::new("No balances yet – press s to sync.")
-                .fg(p::MUTED)
+                .fg(p::muted())
                 .block(block("Net worth", false)),
             charts_a,
         );
         return;
     };
-    history_chart(f, top, "Net worth", &total_hist, first, today, p::ACCENT);
+    history_chart(f, top, "Net worth", &total_hist, first, today, p::accent());
     if let Some(a) = accts.get(app.nw_sel) {
         let hist = report::balance_history(a, &app.data.txns, today);
         history_chart(
@@ -697,7 +697,7 @@ fn draw_net_worth(f: &mut Frame, app: &mut App, area: Rect) {
             &hist,
             first,
             today,
-            p::INFO,
+            p::info(),
         );
     }
 }
@@ -749,13 +749,13 @@ fn history_chart(
                         mid.format("%m-%d").to_string(),
                         last.format("%Y-%m-%d").to_string(),
                     ])
-                    .style(Style::default().fg(p::MUTED)),
+                    .style(Style::default().fg(p::muted())),
             )
             .y_axis(
                 Axis::default()
                     .bounds([lo, hi])
                     .labels([format!("{lo:.0}"), format!("{hi:.0}")])
-                    .style(Style::default().fg(p::MUTED)),
+                    .style(Style::default().fg(p::muted())),
             ),
         area,
     );
@@ -787,9 +787,9 @@ fn draw_rules(f: &mut Frame, app: &mut App, area: Rect) {
         .zip(&counts)
         .map(|(r, n)| {
             Row::new(vec![
-                Line::from(r.position.to_string()).fg(p::MUTED),
+                Line::from(r.position.to_string()).fg(p::muted()),
                 Line::from(r.pattern.clone()),
-                Line::from(r.category.clone()).fg(p::SUBTLE),
+                Line::from(r.category.clone()).fg(p::subtle()),
                 Line::from(n.to_string()).right_aligned(),
             ])
         })
@@ -805,7 +805,7 @@ fn draw_rules(f: &mut Frame, app: &mut App, area: Rect) {
                 Constraint::Length(5),
             ],
         )
-        .header(Row::new(["#", "pattern", "category", "wins"]).style(Style::default().fg(p::MUTED)))
+        .header(Row::new(["#", "pattern", "category", "wins"]).style(Style::default().fg(p::muted())))
         .block(block(
             format!(
                 "Rules · {} · first match wins · +/- move · d delete",
@@ -856,7 +856,7 @@ fn draw_help(f: &mut Frame) {
         .iter()
         .map(|(k, d)| {
             Line::from(vec![
-                Span::styled(format!("{k:<16}"), Style::default().fg(p::ACCENT)),
+                Span::styled(format!("{k:<16}"), Style::default().fg(p::accent())),
                 Span::raw(*d),
             ])
         })
@@ -864,7 +864,7 @@ fn draw_help(f: &mut Frame) {
     f.render_widget(
         Paragraph::new(text)
             .block(block("Keys", true))
-            .style(Style::default().bg(p::SURFACE)),
+            .style(Style::default().bg(p::surface())),
         area,
     );
 }
@@ -885,7 +885,7 @@ fn draw_picker(
         ),
         true,
     )
-    .style(Style::default().bg(p::SURFACE));
+    .style(Style::default().bg(p::surface()));
     let inner = outer.inner(area);
     f.render_widget(outer, area);
     let [input, list] = Layout::default()
@@ -895,13 +895,13 @@ fn draw_picker(
     f.render_widget(
         Paragraph::new(vec![
             Line::from(vec![
-                Span::styled("filter ", Style::default().fg(p::MUTED)),
+                Span::styled("filter ", Style::default().fg(p::muted())),
                 Span::raw(filter.to_string()),
-                Span::styled("▏", Style::default().fg(p::ACCENT)),
+                Span::styled("▏", Style::default().fg(p::accent())),
             ]),
             Line::from(Span::styled(
                 "type to filter · new names create a category · Enter pick · Esc cancel",
-                Style::default().fg(p::MUTED),
+                Style::default().fg(p::muted()),
             )),
         ]),
         input,
@@ -911,7 +911,7 @@ fn draw_picker(
         .map(|(id, name)| match id {
             Some(_) => ListItem::new(name.clone()),
             None => ListItem::new(Line::from(vec![
-                Span::styled("create ", Style::default().fg(p::WARN)),
+                Span::styled("create ", Style::default().fg(p::warn())),
                 Span::raw(name.clone()),
             ])),
         })
@@ -936,20 +936,20 @@ fn draw_input(f: &mut Frame, kind: &InputKind, text: &str, error: Option<&str>) 
     let mut lines = vec![
         Line::from(vec![
             Span::raw(text.to_string()),
-            Span::styled("▏", Style::default().fg(p::ACCENT)),
+            Span::styled("▏", Style::default().fg(p::accent())),
         ]),
-        Line::from(Span::styled(hint, Style::default().fg(p::MUTED))),
+        Line::from(Span::styled(hint, Style::default().fg(p::muted()))),
     ];
     if let Some(e) = error {
         lines.push(Line::from(Span::styled(
             e.to_string(),
-            Style::default().fg(p::ERROR),
+            Style::default().fg(p::error()),
         )));
     }
     f.render_widget(
         Paragraph::new(lines)
             .block(block(title, true))
-            .style(Style::default().bg(p::SURFACE)),
+            .style(Style::default().bg(p::surface())),
         area,
     );
 }

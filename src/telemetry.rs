@@ -117,6 +117,8 @@ pub fn topology() -> flowmap::Topology {
         .node("actions", "Actions", &["ledgerline::telemetry"])
         .node("ui", "TUI", &["ledgerline::app", "ledgerline::ui"])
         .column("Work")
+        // Loads ~/.config/theme/palette.toml and reloads it on change; spans carry peer = "theme_file".
+        .node("palette", "Theme", &["palette"])
         .node("sync", "Sync", &["ledgerline::sync"])
         .node("rules", "Rules", &["ledgerline::rules"])
         .node("provider", "SimpleFIN client", &["ledgerline::provider"])
@@ -125,6 +127,7 @@ pub fn topology() -> flowmap::Topology {
         .column("External")
         .node("simplefin", "SimpleFIN bridge", &[])
         .node("sqlite", "SQLite file", &[])
+        .node("theme_file", "Theme file", &[])
 }
 
 pub struct Telemetry {

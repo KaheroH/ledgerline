@@ -13,6 +13,7 @@ color-eyre = "0.6"
 crossterm = "0.29"
 dirs = "6"
 flowmap = { git = "https://github.com/KaheroH/flowmap", branch = "root" }
+palette = { git = "https://github.com/KaheroH/palette", branch = "root" }
 ratatui = "0.30"
 regex = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }

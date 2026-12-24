@@ -685,6 +685,8 @@ pub fn run(paths: Paths, tel: telemetry::Telemetry, flow_only: bool) -> Result<(
     if flow_only {
         app.tab = Tab::Flow;
     }
+    // Live theme reload; palette logs why if it cannot watch, and the theme stays as loaded.
+    let _theme_watch = palette::watch().ok();
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
         while !app.quit {
