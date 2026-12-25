@@ -24,6 +24,10 @@ Transactions are keyed by account and the bank's transaction ID, so re-reading a
 
 Every run is recorded in the `sync_runs` table with its kind, request count and trace ID, whether it succeeded or not.
 
+### With tend
+
+`ledgerline sync --outcome` prints a tend outcome after the sync, for the tend dispatcher. It raises a follow-up for uncategorised transactions (`ledgerline:inbox`) and one per category over its budget this month, and completes the ones a later sync no longer reports. On htpc the timer's service only schedules the task (`~/.config/nixos/modules/tend/htpc.nix`), and the dispatcher runs the sync.
+
 ## Backfill
 
 `ledgerline backfill` (or `S` in the TUI) fetches history older than the oldest stored transaction, walking backwards 45 days per request. How far back history goes depends on the bank. It stops at the first of these:
